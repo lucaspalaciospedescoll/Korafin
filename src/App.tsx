@@ -5,6 +5,7 @@ import { CardsScreen } from "./components/CardsScreen";
 import { DashboardScreen } from "./components/DashboardScreen";
 import { LayoutShell } from "./components/LayoutShell";
 import { MovementsScreen } from "./components/MovementsScreen";
+import { OfflineIndicator } from "./components/OfflineIndicator";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { VoiceScreen } from "./components/VoiceScreen";
 import { getSupabaseClient, initSupabaseClient } from "./lib/supabase";
@@ -31,6 +32,48 @@ import type {
   WorkspaceSnapshot,
 } from "./types";
 
+const OFFLINE_SNAPSHOT_PREFIX = "korafin_offline_snapshot_";
+
+function readOfflineSnapshot(userId: string): WorkspaceSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(`${OFFLINE_SNAPSHOT_PREFIX}${userId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WorkspaceSnapshot;
+    if (parsed && parsed.profile && Array.isArray(parsed.transactions)) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+function writeOfflineSnapshot(userId: string, data: WorkspaceSnapshot): void {
+  try {
+    window.localStorage.setItem(
+      `${OFFLINE_SNAPSHOT_PREFIX}${userId}`,
+      JSON.stringify(data)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearOfflineSnapshots(): void {
+  try {
+    const keysToDelete: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith(OFFLINE_SNAPSHOT_PREFIX)) {
+        keysToDelete.push(key);
+      }
+    }
+    keysToDelete.forEach((key) => window.localStorage.removeItem(key));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export default function App() {
   const [sessionUser, setSessionUser] = useState<{
     id: string;
@@ -53,12 +96,19 @@ export default function App() {
       try {
         const data = await fetchWorkspaceSnapshot(userId, userEmail);
         setSnapshot(data);
+        writeOfflineSnapshot(userId, data);
       } catch (err: unknown) {
-        setWorkspaceError(
-          err instanceof Error
-            ? err.message
-            : "No pudimos cargar los datos del hogar desde Supabase."
-        );
+        const cached = readOfflineSnapshot(userId);
+        if (cached && typeof navigator !== "undefined" && !navigator.onLine) {
+          setSnapshot(cached);
+          setWorkspaceError(null);
+        } else {
+          setWorkspaceError(
+            err instanceof Error
+              ? err.message
+              : "No pudimos cargar los datos del hogar desde Supabase."
+          );
+        }
       } finally {
         setIsWorkspaceLoading(false);
       }
@@ -212,6 +262,7 @@ export default function App() {
     if (client) {
       await client.auth.signOut();
     }
+    clearOfflineSnapshots();
     setSessionUser(null);
     setSnapshot(null);
     setSelectedTxId(null);
@@ -231,11 +282,14 @@ export default function App() {
 
   if (!sessionUser) {
     return (
-      <AuthScreen
-        onAuthenticated={() => {
-          setActiveScreen("dashboard");
-        }}
-      />
+      <>
+        <AuthScreen
+          onAuthenticated={() => {
+            setActiveScreen("dashboard");
+          }}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
@@ -391,6 +445,7 @@ export default function App() {
           onLogout={handleLogout}
         />
       )}
+      <OfflineIndicator />
     </LayoutShell>
   );
 }

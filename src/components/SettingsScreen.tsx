@@ -19,6 +19,7 @@ import type {
   LearnedHabit,
   UserProfile,
 } from "../types";
+import { PWAInstallButton } from "./PWAInstallButton";
 
 interface SettingsScreenProps {
   profile: UserProfile;
@@ -427,6 +428,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </div>
             )}
           </section>
+
+          {/* Install PWA Card */}
+          <PWAInstallButton variant="card" />
 
           {/* Optional sample data & Logout */}
           <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row gap-3">

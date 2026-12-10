@@ -7,6 +7,7 @@ import {
   Settings,
 } from "lucide-react";
 import type { ScreenId, UserProfile } from "../types";
+import { PWAInstallButton } from "./PWAInstallButton";
 
 interface LayoutShellProps {
   activeScreen: ScreenId;
@@ -93,18 +94,21 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
           </nav>
         </div>
 
-        <div className="pt-4 border-t border-slate-200 px-1">
-          <p className="text-xs font-medium text-slate-900 truncate">
-            {profile.name}
-          </p>
-          <p className="text-xs text-slate-500 truncate mt-0.5">
-            {profile.role === "admin" ? "Administrador del hogar" : "Integrante del hogar"}
-          </p>
+        <div className="space-y-3">
+          <PWAInstallButton variant="compact" />
+          <div className="pt-4 border-t border-slate-200 px-1">
+            <p className="text-xs font-medium text-slate-900 truncate">
+              {profile.name}
+            </p>
+            <p className="text-xs text-slate-500 truncate mt-0.5">
+              {profile.role === "admin" ? "Administrador del hogar" : "Integrante del hogar"}
+            </p>
+          </div>
         </div>
       </aside>
 
       {/* Mobile Compact Top Bar (52px) */}
-      <header className="lg:hidden sticky top-0 z-30 h-[52px] bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 flex items-center justify-between gap-4">
+      <header className="lg:hidden sticky top-0 z-30 h-[52px] bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => onNavigate("dashboard")}
@@ -117,9 +121,12 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
           {SCREEN_TITLES[activeScreen]}
         </h1>
 
-        <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
-          {firstSelfName}
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton variant="compact" />
+          <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
+            {firstSelfName}
+          </span>
+        </div>
       </header>
 
       {/* Main Content Area */}

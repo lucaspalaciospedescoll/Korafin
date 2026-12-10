@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { getSupabaseClient, isSupabaseReady } from "../lib/supabase";
 import { translateSupabaseError } from "../services/korafinDb";
+import { PWAInstallButton } from "./PWAInstallButton";
 
 interface AuthScreenProps {
   onAuthenticated: () => void;
@@ -331,6 +332,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
               )}
             </button>
           </form>
+
+          <div className="mt-4">
+            <PWAInstallButton variant="inline" />
+          </div>
         </div>
       </div>
     </div>

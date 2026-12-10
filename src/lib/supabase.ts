@@ -36,6 +36,37 @@ export function isSupabaseReady(): boolean {
   return clientInstance !== null;
 }
 
+const PUBLIC_CONFIG_CACHE_KEY = "korafin_public_supabase_cfg";
+
+function readCachedConfig(): { url: string; key: string } | null {
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_CONFIG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { url?: unknown; key?: unknown };
+    if (
+      typeof parsed.url === "string" &&
+      typeof parsed.key === "string" &&
+      isValidConfig(parsed.url, parsed.key)
+    ) {
+      return { url: parsed.url, key: parsed.key };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function writeCachedConfig(url: string, key: string): void {
+  try {
+    window.localStorage.setItem(
+      PUBLIC_CONFIG_CACHE_KEY,
+      JSON.stringify({ url: url.trim(), key: key.trim() })
+    );
+  } catch {
+    // Ignore storage quota or private mode errors
+  }
+}
+
 export async function initSupabaseClient(): Promise<SupabaseClient | null> {
   if (clientInstance) {
     return clientInstance;
@@ -45,18 +76,27 @@ export async function initSupabaseClient(): Promise<SupabaseClient | null> {
     initPromise = (async () => {
       try {
         const res = await fetch("/api/config", { cache: "no-store" });
-        if (!res.ok) return null;
-        const data = (await res.json()) as {
-          supabaseUrl?: string;
-          supabaseAnonKey?: string;
-        };
-        if (isValidConfig(data.supabaseUrl, data.supabaseAnonKey)) {
-          clientInstance = buildClient(data.supabaseUrl!, data.supabaseAnonKey!);
-          return clientInstance;
+        if (res.ok) {
+          const data = (await res.json()) as {
+            supabaseUrl?: string;
+            supabaseAnonKey?: string;
+          };
+          if (isValidConfig(data.supabaseUrl, data.supabaseAnonKey)) {
+            writeCachedConfig(data.supabaseUrl!, data.supabaseAnonKey!);
+            clientInstance = buildClient(data.supabaseUrl!, data.supabaseAnonKey!);
+            return clientInstance;
+          }
         }
       } catch {
-        // Ignore network errors during boot config check
+        // Fallback to cached public config when offline
       }
+
+      const cached = readCachedConfig();
+      if (cached) {
+        clientInstance = buildClient(cached.url, cached.key);
+        return clientInstance;
+      }
+
       return null;
     })();
   }
