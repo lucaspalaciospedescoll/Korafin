@@ -144,6 +144,39 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
     setHasParsedDraft(true);
   };
 
+  const readJsonSafely = async <T,>(
+    response: Response,
+    fallbackError: string
+  ): Promise<T> => {
+    const rawText = await response.text();
+    let data: (T & { error?: string }) | null = null;
+
+    if (rawText.trim()) {
+      try {
+        data = JSON.parse(rawText) as T & { error?: string };
+      } catch {
+        if (response.status === 404) {
+          throw new Error(
+            "El servicio de voz no respondió en esta URL (404). Si estás en la URL publicada, republicá la app e intentá de nuevo."
+          );
+        }
+        throw new Error(
+          "El servidor tardó demasiado o devolvió una respuesta no válida. Reintentá en unos segundos."
+        );
+      }
+    }
+
+    if (!response.ok) {
+      throw new Error(data?.error || fallbackError);
+    }
+
+    if (!data) {
+      throw new Error(fallbackError);
+    }
+
+    return data;
+  };
+
   const interpretTranscript = async (textToParse: string) => {
     const cleanText = textToParse.trim();
     if (!cleanText) {
@@ -155,10 +188,14 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
     setIsParsing(true);
     setSaveSuccess(false);
 
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 24000);
+
     try {
       const response = await fetch("/api/voice/parse", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           transcript: cleanText,
           categories,
@@ -167,15 +204,17 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
         }),
       });
 
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "No se pudo interpretar el texto.");
-      }
+      const data = await readJsonSafely<VoiceParsedDraft>(
+        response,
+        "No se pudo interpretar el texto."
+      );
 
-      applyDraftToForm(data as VoiceParsedDraft, cleanText);
+      applyDraftToForm(data, cleanText);
     } catch (err: unknown) {
-      const message =
-        err instanceof Error
+      const isAbort = err instanceof Error && err.name === "AbortError";
+      const message = isAbort
+        ? "La interpretación tardó demasiado en responder. Reintentá en unos segundos."
+        : err instanceof Error
           ? err.message
           : "No pudimos interpretar automáticamente la frase.";
       setError(`${message} Podés completar o ajustar los campos manualmente abajo.`);
@@ -183,6 +222,7 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
       setCategoryId(defaultExpenseCatId);
       setHasParsedDraft(true);
     } finally {
+      window.clearTimeout(timer);
       setIsParsing(false);
     }
   };
@@ -213,6 +253,9 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
 
         setIsTranscribing(true);
         setError(null);
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 24000);
+
         try {
           const base64 = await new Promise<string>((resolve, reject) => {
             const reader = new FileReader();
@@ -227,23 +270,29 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
           const res = await fetch("/api/voice/transcribe", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
             body: JSON.stringify({ audioBase64: base64, mimeType }),
           });
-          const data = await res.json();
-          if (!res.ok) {
-            throw new Error(data.error || "Error al transcribir el audio.");
-          }
+          const data = await readJsonSafely<{ transcript: string }>(
+            res,
+            "Error al transcribir el audio."
+          );
 
           setTranscript(data.transcript);
           setIsTranscribing(false);
           await interpretTranscript(data.transcript);
         } catch (err: unknown) {
           setIsTranscribing(false);
+          const isAbort = err instanceof Error && err.name === "AbortError";
           setError(
-            err instanceof Error
-              ? err.message
-              : "No se pudo transcribir el audio."
+            isAbort
+              ? "La transcripción tardó demasiado en responder. Reintentá en unos segundos."
+              : err instanceof Error
+                ? err.message
+                : "No se pudo transcribir el audio."
           );
+        } finally {
+          window.clearTimeout(timer);
         }
       };
 

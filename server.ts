@@ -27,9 +27,22 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
+function isTimeoutError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const name = err instanceof Error ? err.name : "";
+  return (
+    name === "AbortError" ||
+    msg.includes("aborted") ||
+    msg.includes("AbortError") ||
+    msg.includes("timeout") ||
+    msg.includes("ETIMEDOUT")
+  );
+}
+
 function isTransientError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return (
+    isTimeoutError(err) ||
     msg.includes("503") ||
     msg.includes("UNAVAILABLE") ||
     msg.includes("high demand") ||
@@ -39,6 +52,9 @@ function isTransientError(err: unknown): boolean {
 }
 
 function formatFriendlyError(err: unknown, fallback: string): string {
+  if (isTimeoutError(err)) {
+    return "El servicio de interpretación tardó demasiado en responder. Reintentá en unos segundos.";
+  }
   const raw = err instanceof Error ? err.message : fallback;
   if (raw.includes("503") || raw.includes("UNAVAILABLE") || raw.includes("high demand")) {
     return "El servicio de interpretación está con alta demanda temporal. Reintentá en unos segundos.";
@@ -49,13 +65,26 @@ function formatFriendlyError(err: unknown, fallback: string): string {
   if (raw.includes("429") || raw.includes("RESOURCE_EXHAUSTED")) {
     return "Se alcanzó temporalmente el límite de consultas. Esperá unos segundos y volvé a intentar.";
   }
-  if (raw.trim().startsWith("{")) {
+  if (raw.trim().startsWith("{") || raw.trim().startsWith("<")) {
     return fallback;
   }
   return raw;
 }
 
-async function withRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+async function runWithTimeout<T>(
+  timeoutMs: number,
+  fn: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("timeout")), timeoutMs);
+  try {
+    return await fn(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function withRetry<T>(fn: () => Promise<T>, maxRetries = 1): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
@@ -65,7 +94,7 @@ async function withRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
       if (!isTransientError(err) || attempt === maxRetries) {
         throw err;
       }
-      await new Promise((resolve) => setTimeout(resolve, 600 * Math.pow(2, attempt)));
+      await new Promise((resolve) => setTimeout(resolve, 400 * Math.pow(2, attempt)));
     }
   }
   throw lastError;
@@ -88,23 +117,30 @@ async function startServer() {
       }
 
       const ai = getGeminiClient();
-      const response = await withRetry(() =>
-        ai.models.generateContent({
-          model: "gemini-3.5-transcribe",
-          contents: {
-            parts: [
-              {
-                inlineData: {
-                  mimeType,
-                  data: audioBase64,
-                },
+      const response = await withRetry(
+        () =>
+          runWithTimeout(14000, (abortSignal) =>
+            ai.models.generateContent({
+              model: "gemini-3.5-transcribe",
+              contents: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType,
+                      data: audioBase64,
+                    },
+                  },
+                  {
+                    text: "Transcribí exactamente en español lo que dice el audio sobre un gasto o ingreso personal. Devolvé solo la transcripción limpia sin comillas ni explicaciones.",
+                  },
+                ],
               },
-              {
-                text: "Transcribí exactamente en español lo que dice el audio sobre un gasto o ingreso personal. Devolvé solo la transcripción limpia sin comillas ni explicaciones.",
+              config: {
+                abortSignal,
               },
-            ],
-          },
-        })
+            })
+          ),
+        1
       );
 
       const transcript = (response.text ?? "").trim();
@@ -115,7 +151,7 @@ async function startServer() {
 
       res.json({ transcript });
     } catch (err: unknown) {
-      res.status(503).json({
+      res.status(isTimeoutError(err) ? 504 : 503).json({
         error: formatFriendlyError(err, "Error temporal al transcribir el audio."),
       });
     }
@@ -209,46 +245,51 @@ ${habitsList || "(Sin hábitos registrados aún)"}`;
 
       let response;
       try {
-        response = await withRetry(
-          () =>
-            ai.models.generateContent({
-              model: "gemini-4-hydrogen",
-              contents: prompt,
-              config: {
-                systemInstruction,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                responseMimeType: "application/json",
-                responseSchema,
-              },
-            }),
-          1
+        response = await runWithTimeout(8500, (abortSignal) =>
+          ai.models.generateContent({
+            model: "gemini-4-hydrogen",
+            contents: prompt,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              responseMimeType: "application/json",
+              responseSchema,
+              abortSignal,
+            },
+          })
         );
       } catch (primaryErr) {
         if (!isTransientError(primaryErr)) {
           throw primaryErr;
         }
-        // Fallback to gemini-3.5-flash-lite during temporary 503 high demand
-        response = await withRetry(
-          () =>
-            ai.models.generateContent({
-              model: "gemini-3.5-flash-lite",
-              contents: prompt,
-              config: {
-                systemInstruction,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-                responseMimeType: "application/json",
-                responseSchema,
-              },
-            }),
-          1
+        // Fallback immediately to gemini-3.5-flash-lite if primary is slow or returns 503/429
+        response = await runWithTimeout(10000, (abortSignal) =>
+          ai.models.generateContent({
+            model: "gemini-3.5-flash-lite",
+            contents: prompt,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              responseMimeType: "application/json",
+              responseSchema,
+              abortSignal,
+            },
+          })
         );
       }
 
       const raw = (response.text ?? "{}").trim();
-      const parsed = JSON.parse(raw);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        throw new Error("La respuesta del modelo no tuvo el formato esperado. Reintentá.");
+      }
+
       res.json(parsed);
     } catch (err: unknown) {
-      res.status(isTransientError(err) ? 503 : 500).json({
+      const status = isTimeoutError(err) ? 504 : isTransientError(err) ? 503 : 500;
+      res.status(status).json({
         error: formatFriendlyError(err, "No pudimos interpretar la frase automáticamente."),
       });
     }
@@ -269,6 +310,29 @@ ${habitsList || "(Sin hábitos registrados aún)"}`;
     res.json({ supabaseUrl, supabaseAnonKey });
   });
 
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "Ruta de API no encontrada." });
+  });
+
+  app.use(
+    (
+      err: unknown,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (req.path.startsWith("/api/")) {
+        const message =
+          err instanceof Error && err.message
+            ? formatFriendlyError(err, "Error al procesar la solicitud.")
+            : "Error al procesar la solicitud.";
+        res.status(400).json({ error: message });
+        return;
+      }
+      next(err);
+    }
+  );
+
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -278,7 +342,7 @@ ${habitsList || "(Sin hábitos registrados aún)"}`;
   } else {
     const distPath = path.resolve(__dirname, "dist");
     app.use(express.static(distPath));
-    app.get("/{*path}", (_req, res) => {
+    app.get("*", (_req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
