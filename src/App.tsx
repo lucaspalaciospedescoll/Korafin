@@ -7,7 +7,7 @@ import { LayoutShell } from "./components/LayoutShell";
 import { MovementsScreen } from "./components/MovementsScreen";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { VoiceScreen } from "./components/VoiceScreen";
-import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import { getSupabaseClient, initSupabaseClient } from "./lib/supabase";
 import {
   acceptInvitationInDb,
   createCardInDb,
@@ -67,15 +67,21 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) {
-      setAuthReady(true);
-      return;
-    }
-
     let isMounted = true;
+    let unsubscribe: (() => void) | undefined;
 
-    void supabase.auth.getSession().then(({ data }) => {
+    void (async () => {
+      const client = await initSupabaseClient();
       if (!isMounted) return;
+
+      if (!client) {
+        setAuthReady(true);
+        return;
+      }
+
+      const { data } = await client.auth.getSession();
+      if (!isMounted) return;
+
       const user = data.session?.user;
       if (user) {
         setSessionUser({ id: user.id, email: user.email ?? "" });
@@ -85,26 +91,28 @@ export default function App() {
         setSnapshot(null);
       }
       setAuthReady(true);
-    });
 
-    const { data: subscription } = supabase.auth.onAuthStateChange(
-      (event, session) => {
-        if (event === "INITIAL_SESSION") return;
-        const user = session?.user;
-        if (user) {
-          setSessionUser({ id: user.id, email: user.email ?? "" });
-          void refreshWorkspace(user.id, user.email ?? "");
-        } else {
-          setSessionUser(null);
-          setSnapshot(null);
-          setSelectedTxId(null);
+      const { data: subscription } = client.auth.onAuthStateChange(
+        (event, session) => {
+          if (event === "INITIAL_SESSION") return;
+          const nextUser = session?.user;
+          if (nextUser) {
+            setSessionUser({ id: nextUser.id, email: nextUser.email ?? "" });
+            void refreshWorkspace(nextUser.id, nextUser.email ?? "");
+          } else {
+            setSessionUser(null);
+            setSnapshot(null);
+            setSelectedTxId(null);
+          }
         }
-      }
-    );
+      );
+
+      unsubscribe = () => subscription.subscription.unsubscribe();
+    })();
 
     return () => {
       isMounted = false;
-      subscription.subscription.unsubscribe();
+      unsubscribe?.();
     };
   }, [refreshWorkspace]);
 
@@ -200,8 +208,9 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    if (supabase) {
-      await supabase.auth.signOut();
+    const client = getSupabaseClient();
+    if (client) {
+      await client.auth.signOut();
     }
     setSessionUser(null);
     setSnapshot(null);

@@ -10,7 +10,7 @@ import {
   Mail,
   User,
 } from "lucide-react";
-import { isSupabaseConfigured, supabase } from "../lib/supabase";
+import { getSupabaseClient, isSupabaseReady } from "../lib/supabase";
 import { translateSupabaseError } from "../services/korafinDb";
 
 interface AuthScreenProps {
@@ -27,12 +27,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
+  const supabaseReady = isSupabaseReady();
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setInfoMessage(null);
 
-    if (!isSupabaseConfigured || !supabase) {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
       setError(
         "Falta configurar VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY en los secretos del proyecto (Settings > Secrets)."
       );
@@ -146,7 +149,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
             </p>
           </div>
 
-          {!isSupabaseConfigured && (
+          {!supabaseReady && (
             <div
               role="alert"
               className="mb-5 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-800"

@@ -254,6 +254,21 @@ ${habitsList || "(Sin hábitos registrados aún)"}`;
     }
   });
 
+  app.get("/api/config", (_req, res) => {
+    const supabaseUrl = (
+      process.env.VITE_SUPABASE_URL ||
+      process.env.SUPABASE_URL ||
+      ""
+    ).trim();
+    const supabaseAnonKey = (
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      ""
+    ).trim();
+
+    res.json({ supabaseUrl, supabaseAnonKey });
+  });
+
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true },

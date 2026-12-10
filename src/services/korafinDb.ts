@@ -1,4 +1,4 @@
-import { supabase } from "../lib/supabase";
+import { getSupabaseClient } from "../lib/supabase";
 import type {
   Card,
   Category,
@@ -12,12 +12,13 @@ import type {
 import { toIsoDate } from "../utils/finance";
 
 function requireClient() {
-  if (!supabase) {
+  const client = getSupabaseClient();
+  if (!client) {
     throw new Error(
       "Faltan configurar VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY en las variables de entorno."
     );
   }
-  return supabase;
+  return client;
 }
 
 function extractErrorInfo(err: unknown): { message: string; code: string } {
