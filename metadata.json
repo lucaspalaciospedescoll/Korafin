@@ -1,0 +1,6 @@
+{
+  "name": "KORAFIN",
+  "description": "Finanzas personales compartidas para parejas: registro por voz, tarjetas, cuotas futuras y dinero disponible hasta el próximo sueldo.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
