@@ -51,11 +51,19 @@ function isTransientError(err: unknown): boolean {
   );
 }
 
+const FRIENDLY_KNOWN_ERRORS = new Set([
+  "Falta configurar la clave de API de Gemini en los secretos del entorno.",
+  "La respuesta del modelo no tuvo el formato esperado. Reintentá.",
+]);
+
 function formatFriendlyError(err: unknown, fallback: string): string {
   if (isTimeoutError(err)) {
     return "El servicio de interpretación tardó demasiado en responder. Reintentá en unos segundos.";
   }
-  const raw = err instanceof Error ? err.message : fallback;
+  const raw = err instanceof Error ? err.message : "";
+  if (FRIENDLY_KNOWN_ERRORS.has(raw)) {
+    return raw;
+  }
   if (raw.includes("503") || raw.includes("UNAVAILABLE") || raw.includes("high demand")) {
     return "El servicio de interpretación está con alta demanda temporal. Reintentá en unos segundos.";
   }
@@ -65,10 +73,78 @@ function formatFriendlyError(err: unknown, fallback: string): string {
   if (raw.includes("429") || raw.includes("RESOURCE_EXHAUSTED")) {
     return "Se alcanzó temporalmente el límite de consultas. Esperá unos segundos y volvé a intentar.";
   }
-  if (raw.trim().startsWith("{") || raw.trim().startsWith("<")) {
-    return fallback;
+  if (raw.toLowerCase().includes("entity too large") || raw.toLowerCase().includes("payload")) {
+    return "El archivo o texto enviado supera el tamaño permitido.";
   }
-  return raw;
+  if (raw.toLowerCase().includes("unexpected token") || raw.toLowerCase().includes("not valid json")) {
+    return "El cuerpo de la solicitud no tiene formato JSON válido.";
+  }
+  return fallback;
+}
+
+function getSupabaseServerConfig(): { url: string; anonKey: string } {
+  const url = (
+    process.env.VITE_SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    ""
+  ).trim().replace(/\/+$/, "");
+  const anonKey = (
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    ""
+  ).trim();
+  return { url, anonKey };
+}
+
+async function requireSupabaseAuth(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+): Promise<void> {
+  const authHeader = req.headers.authorization;
+  const token =
+    typeof authHeader === "string" && authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+
+  if (!token) {
+    res.status(401).json({ error: "Debés iniciar sesión para usar el registro por voz." });
+    return;
+  }
+
+  const { url, anonKey } = getSupabaseServerConfig();
+  if (!url || !anonKey) {
+    res.status(503).json({
+      error: "Faltan configurar las variables de Supabase en el servidor.",
+    });
+    return;
+  }
+
+  try {
+    const authRes = await runWithTimeout(4500, (signal) =>
+      fetch(`${url}/auth/v1/user`, {
+        method: "GET",
+        headers: {
+          apikey: anonKey,
+          Authorization: `Bearer ${token}`,
+        },
+        signal,
+      })
+    );
+
+    if (!authRes.ok) {
+      res.status(401).json({
+        error: "Tu sesión expiró o no es válida. Volvé a iniciar sesión.",
+      });
+      return;
+    }
+
+    next();
+  } catch {
+    res.status(503).json({
+      error: "No pudimos validar tu sesión en este momento. Reintentá en unos segundos.",
+    });
+  }
 }
 
 async function runWithTimeout<T>(
@@ -104,14 +180,21 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "12mb" }));
 
-  app.post("/api/voice/transcribe", async (req, res) => {
+  app.post("/api/voice/transcribe", requireSupabaseAuth, async (req, res) => {
     try {
       const { audioBase64, mimeType } = req.body as {
-        audioBase64?: string;
-        mimeType?: string;
+        audioBase64?: unknown;
+        mimeType?: unknown;
       };
 
-      if (!audioBase64 || !mimeType) {
+      if (
+        typeof audioBase64 !== "string" ||
+        !audioBase64 ||
+        audioBase64.length > 10_000_000 ||
+        typeof mimeType !== "string" ||
+        mimeType.length > 64 ||
+        !/^audio\/[a-z0-9.+-]+(;.*)?$/i.test(mimeType)
+      ) {
         res.status(400).json({ error: "No se recibió audio válido para transcribir." });
         return;
       }
@@ -157,32 +240,48 @@ async function startServer() {
     }
   });
 
-  app.post("/api/voice/parse", async (req, res) => {
+  app.post("/api/voice/parse", requireSupabaseAuth, async (req, res) => {
     try {
       const { transcript, categories, cards, learnedHabits } = req.body as {
-        transcript?: string;
-        categories?: Array<{ id: string; name: string; type: string }>;
-        cards?: Array<{ id: string; name: string; bank: string; last4: string }>;
-        learnedHabits?: Array<{ keyword: string; categoryId: string; cardId?: string | null }>;
+        transcript?: unknown;
+        categories?: unknown;
+        cards?: unknown;
+        learnedHabits?: unknown;
       };
 
-      if (!transcript || !transcript.trim()) {
+      if (typeof transcript !== "string" || !transcript.trim()) {
         res.status(400).json({ error: "Ingresá o dictá una frase para interpretar." });
         return;
       }
 
+      const cleanTranscript = transcript.trim();
+      if (cleanTranscript.length > 500) {
+        res.status(400).json({ error: "La frase es demasiado larga (máximo 500 caracteres)." });
+        return;
+      }
+
+      const safeCategories = Array.isArray(categories)
+        ? (categories as Array<{ id?: unknown; name?: unknown; type?: unknown }>).slice(0, 60)
+        : [];
+      const safeCards = Array.isArray(cards)
+        ? (cards as Array<{ id?: unknown; name?: unknown; bank?: unknown; last4?: unknown }>).slice(0, 20)
+        : [];
+      const safeHabits = Array.isArray(learnedHabits)
+        ? (learnedHabits as Array<{ keyword?: unknown; categoryId?: unknown; cardId?: unknown }>).slice(0, 60)
+        : [];
+
       const ai = getGeminiClient();
 
-      const categoriesList = (categories ?? [])
-        .map((c) => `- id: "${c.id}", nombre: "${c.name}", tipo: "${c.type}"`)
+      const categoriesList = safeCategories
+        .map((c) => `- id: "${String(c.id ?? "").slice(0, 64)}", nombre: "${String(c.name ?? "").slice(0, 60)}", tipo: "${String(c.type ?? "").slice(0, 16)}"`)
         .join("\n");
 
-      const cardsList = (cards ?? [])
-        .map((c) => `- id: "${c.id}", tarjeta: "${c.name} (${c.bank} •••• ${c.last4})"`)
+      const cardsList = safeCards
+        .map((c) => `- id: "${String(c.id ?? "").slice(0, 64)}", tarjeta: "${String(c.name ?? "").slice(0, 60)} (${String(c.bank ?? "").slice(0, 40)} •••• ${String(c.last4 ?? "").slice(0, 4)})"`)
         .join("\n");
 
-      const habitsList = (learnedHabits ?? [])
-        .map((h) => `- si menciona "${h.keyword}" -> categoryId "${h.categoryId}"${h.cardId ? `, cardId "${h.cardId}"` : ""}`)
+      const habitsList = safeHabits
+        .map((h) => `- si menciona "${String(h.keyword ?? "").slice(0, 60)}" -> categoryId "${String(h.categoryId ?? "").slice(0, 64)}"${h.cardId ? `, cardId "${String(h.cardId).slice(0, 64)}"` : ""}`)
         .join("\n");
 
       const systemInstruction = `Sos el intérprete financiero de KORAFIN, una app de finanzas compartidas para parejas en español.
@@ -193,7 +292,7 @@ Si no menciona tarjeta o dice efectivo/débito/transferencia, devolvé cardId va
 Si es un ingreso (sueldo, cobro, transferencia recibida, reintegro), type debe ser "ingreso" y cardId "".
 Elegí el categoryId más exacto de la lista provista.`;
 
-      const prompt = `Frase del usuario: "${transcript.trim()}"
+      const prompt = `Frase del usuario: "${cleanTranscript}"
 
 Categorías disponibles:
 ${categoriesList}
@@ -279,14 +378,37 @@ ${habitsList || "(Sin hábitos registrados aún)"}`;
       }
 
       const raw = (response.text ?? "{}").trim();
-      let parsed: unknown;
+      let parsed: Record<string, unknown>;
       try {
-        parsed = JSON.parse(raw);
+        parsed = JSON.parse(raw) as Record<string, unknown>;
       } catch {
         throw new Error("La respuesta del modelo no tuvo el formato esperado. Reintentá.");
       }
 
-      res.json(parsed);
+      const safeDraft = {
+        type: parsed.type === "ingreso" ? "ingreso" : "gasto",
+        amount:
+          typeof parsed.amount === "number" && Number.isFinite(parsed.amount) && parsed.amount >= 0
+            ? parsed.amount
+            : 0,
+        description:
+          typeof parsed.description === "string"
+            ? parsed.description.trim().slice(0, 160)
+            : cleanTranscript.slice(0, 160),
+        merchant:
+          typeof parsed.merchant === "string"
+            ? parsed.merchant.trim().slice(0, 80)
+            : "",
+        categoryId: typeof parsed.categoryId === "string" ? parsed.categoryId : "",
+        cardId: typeof parsed.cardId === "string" && parsed.cardId ? parsed.cardId : null,
+        installments:
+          typeof parsed.installments === "number" && Number.isFinite(parsed.installments)
+            ? Math.max(1, Math.min(36, Math.round(parsed.installments)))
+            : 1,
+        appliedHabit: Boolean(parsed.appliedHabit),
+      };
+
+      res.json(safeDraft);
     } catch (err: unknown) {
       const status = isTimeoutError(err) ? 504 : isTransientError(err) ? 503 : 500;
       res.status(status).json({

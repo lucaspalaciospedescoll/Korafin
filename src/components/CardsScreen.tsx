@@ -88,8 +88,14 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
     e.preventDefault();
     setCardError(null);
 
-    if (!bank.trim() || !cardName.trim()) {
+    const cleanBank = bank.trim();
+    const cleanName = cardName.trim();
+    if (!cleanBank || !cleanName) {
       setCardError("Ingresá el banco y el nombre de la tarjeta.");
+      return;
+    }
+    if (cleanBank.length > 60 || cleanName.length > 60) {
+      setCardError("El banco y el nombre de la tarjeta no pueden superar los 60 caracteres.");
       return;
     }
 
@@ -100,16 +106,23 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
 
     const cDay = Number(closingDay);
     const dDay = Number(dueDay);
-    if (cDay < 1 || cDay > 31 || dDay < 1 || dDay > 31) {
-      setCardError("Las fechas de cierre y vencimiento deben estar entre 1 y 31.");
+    if (
+      !Number.isInteger(cDay) ||
+      !Number.isInteger(dDay) ||
+      cDay < 1 ||
+      cDay > 31 ||
+      dDay < 1 ||
+      dDay > 31
+    ) {
+      setCardError("Las fechas de cierre y vencimiento deben ser números enteros entre 1 y 31.");
       return;
     }
 
     setIsSubmitting(true);
     try {
       await onAddCard({
-        bank: bank.trim(),
-        name: cardName.trim(),
+        bank: cleanBank,
+        name: cleanName,
         network,
         last4: last4.trim(),
         closingDay: cDay,
@@ -148,13 +161,32 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
     if (!installmentCardId) return;
     const total = Number(purchaseAmount);
     const cuotas = Number(purchaseInstallments);
+    const cleanDesc = purchaseDesc.trim();
+    const cleanMerchant = purchaseMerchant.trim().slice(0, 80);
 
-    if (!purchaseDesc.trim()) {
-      setPurchaseError("Ingresá una descripción de la compra.");
+    if (!cleanDesc || cleanDesc.length > 160) {
+      setPurchaseError("Ingresá una descripción válida (entre 1 y 160 caracteres).");
       return;
     }
-    if (!Number.isFinite(total) || total <= 0) {
-      setPurchaseError("Ingresá un monto total válido.");
+    if (!Number.isFinite(total) || total <= 0 || total > 999999999) {
+      setPurchaseError("Ingresá un monto total válido mayor a cero (hasta $999.999.999).");
+      return;
+    }
+    if (!Number.isInteger(cuotas) || cuotas < 2 || cuotas > 36) {
+      setPurchaseError("Seleccioná una cantidad de cuotas válida entre 2 y 36.");
+      return;
+    }
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate) ||
+      Number.isNaN(new Date(`${purchaseDate}T00:00:00`).getTime())
+    ) {
+      setPurchaseError("Ingresá una fecha de compra válida.");
+      return;
+    }
+
+    const selectedCategoryId = purchaseCategory || defaultPurchaseCategoryId;
+    if (!selectedCategoryId) {
+      setPurchaseError("Seleccioná una categoría válida.");
       return;
     }
 
@@ -162,12 +194,12 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
     try {
       await onAddInstallmentPurchase({
         type: "gasto",
-        amount: Math.round(total),
-        description: purchaseDesc.trim(),
-        merchant: purchaseMerchant.trim() || purchaseDesc.trim(),
-        categoryId: purchaseCategory || defaultPurchaseCategoryId,
+        amount: Math.round(total * 100) / 100,
+        description: cleanDesc,
+        merchant: cleanMerchant || cleanDesc.slice(0, 80),
+        categoryId: selectedCategoryId,
         cardId: installmentCardId,
-        installments: Math.max(2, cuotas),
+        installments: cuotas,
         date: purchaseDate,
         authorName: activeMember,
       });
@@ -411,7 +443,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
             aria-modal="true"
             aria-label="Alta de tarjeta"
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-6 space-y-5"
+            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto pb-safe bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-6 space-y-5"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-semibold text-slate-900">Alta de tarjeta</h3>
@@ -419,7 +451,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                 type="button"
                 onClick={() => setShowNewCardModal(false)}
                 aria-label="Cerrar"
-                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-400 hover:bg-slate-100 cursor-pointer"
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-slate-400 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -436,7 +468,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
             )}
 
             <form onSubmit={handleCreateCard} className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="card-bank" className="block text-xs font-medium text-slate-700 mb-1">
                     Banco
@@ -444,10 +476,11 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                   <input
                     id="card-bank"
                     type="text"
+                    maxLength={60}
                     value={bank}
                     onChange={(e) => setBank(e.target.value)}
                     placeholder="Ej. Santander"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
                 <div>
@@ -457,10 +490,11 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                   <input
                     id="card-name"
                     type="text"
+                    maxLength={60}
                     value={cardName}
                     onChange={(e) => setCardName(e.target.value)}
                     placeholder="Ej. Visa Gold"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
               </div>
@@ -476,7 +510,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                     onChange={(e) =>
                       setNetwork(e.target.value as "Visa" | "Mastercard" | "Amex")
                     }
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
                   >
                     <option value="Visa">Visa</option>
                     <option value="Mastercard">Mastercard</option>
@@ -496,12 +530,12 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                     value={last4}
                     onChange={(e) => setLast4(e.target.value.replace(/\D/g, ""))}
                     placeholder="1234"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-base sm:text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div>
                   <label htmlFor="card-closing" className="block text-xs font-medium text-slate-700 mb-1">
                     Día cierre
@@ -511,9 +545,10 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                     type="number"
                     min="1"
                     max="31"
+                    step="1"
                     value={closingDay}
                     onChange={(e) => setClosingDay(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-base sm:text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
                 <div>
@@ -525,12 +560,13 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                     type="number"
                     min="1"
                     max="31"
+                    step="1"
                     value={dueDay}
                     onChange={(e) => setDueDay(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-base sm:text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
-                <div>
+                <div className="col-span-2 sm:col-span-1">
                   <label htmlFor="card-owner" className="block text-xs font-medium text-slate-700 mb-1">
                     Titular
                   </label>
@@ -538,7 +574,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                     id="card-owner"
                     value={ownerName}
                     onChange={(e) => setOwnerName(e.target.value)}
-                    className="w-full min-h-[44px] px-2.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-2.5 rounded-xl border border-slate-200 bg-white text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
                   >
                     {ownerOptions.map((o) => (
                       <option key={o} value={o}>
@@ -573,7 +609,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
             aria-modal="true"
             aria-label="Registrar compra en cuotas"
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-6 space-y-5"
+            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto pb-safe bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-6 space-y-5"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-semibold text-slate-900">
@@ -583,7 +619,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                 type="button"
                 onClick={() => setInstallmentCardId(null)}
                 aria-label="Cerrar"
-                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-400 hover:bg-slate-100 cursor-pointer"
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-slate-400 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -607,10 +643,11 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                 <input
                   id="p-desc"
                   type="text"
+                  maxLength={160}
                   value={purchaseDesc}
                   onChange={(e) => setPurchaseDesc(e.target.value)}
                   placeholder="Ej. Heladera Samsung"
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#0F766E]"
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
                 />
               </div>
 
@@ -623,10 +660,11 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                     id="p-amount"
                     type="number"
                     min="1"
+                    step="any"
                     value={purchaseAmount}
                     onChange={(e) => setPurchaseAmount(e.target.value)}
                     placeholder="420000"
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-base sm:text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
                 <div>
@@ -637,7 +675,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                     id="p-cuotas"
                     value={purchaseInstallments}
                     onChange={(e) => setPurchaseInstallments(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
                   >
                     {[2, 3, 6, 9, 12, 18, 24].map((n) => (
                       <option key={n} value={String(n)}>
@@ -648,7 +686,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="p-cat" className="block text-xs font-medium text-slate-700 mb-1">
                     Categoría
@@ -657,7 +695,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                     id="p-cat"
                     value={purchaseCategory}
                     onChange={(e) => setPurchaseCategory(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
                   >
                     {categories
                       .filter((c) => c.type !== "ingreso")
@@ -677,7 +715,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                     type="date"
                     value={purchaseDate}
                     onChange={(e) => setPurchaseDate(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-base sm:text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
               </div>
@@ -689,10 +727,11 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({
                 <input
                   id="p-merchant"
                   type="text"
+                  maxLength={80}
                   value={purchaseMerchant}
                   onChange={(e) => setPurchaseMerchant(e.target.value)}
                   placeholder="Ej. Garbarino"
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#0F766E]"
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
                 />
               </div>
 

@@ -154,7 +154,7 @@ export const MovementsScreen: React.FC<MovementsScreenProps> = ({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Buscar por comercio, categoría o integrante..."
             aria-label="Buscar movimientos"
-            className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
+            className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-slate-200 bg-white text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
           />
         </div>
       </div>
@@ -247,16 +247,16 @@ export const MovementsScreen: React.FC<MovementsScreenProps> = ({
             aria-modal="true"
             aria-label="Detalle del movimiento"
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-6 space-y-5"
+            className="w-full sm:max-w-lg max-h-[90dvh] overflow-y-auto pb-safe bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-6 space-y-5"
           >
             <div className="sm:hidden w-10 h-1.5 bg-slate-300 rounded-full mx-auto -mt-2 mb-2" />
 
             <div className="flex items-start justify-between gap-4">
-              <div>
+              <div className="min-w-0">
                 <p className="text-xs text-slate-500 uppercase tracking-wider font-medium">
                   Detalle del movimiento
                 </p>
-                <h3 className="text-lg font-semibold text-slate-900 mt-1">
+                <h3 className="text-lg font-semibold text-slate-900 mt-1 break-words">
                   {selectedTransaction.description}
                 </h3>
               </div>
@@ -264,7 +264,7 @@ export const MovementsScreen: React.FC<MovementsScreenProps> = ({
                 type="button"
                 onClick={() => onSelectTransaction(null)}
                 aria-label="Cerrar detalle"
-                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -350,7 +350,7 @@ export const MovementsScreen: React.FC<MovementsScreenProps> = ({
                 onChange={(e) =>
                   void handleCategoryChange(selectedTransaction.id, e.target.value)
                 }
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 disabled:opacity-60 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white text-base sm:text-sm text-slate-900 disabled:opacity-60 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
               >
                 {categories
                   .filter(

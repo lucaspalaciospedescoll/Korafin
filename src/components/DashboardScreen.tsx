@@ -207,7 +207,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <button
               type="button"
               onClick={() => onNavigate("movimientos")}
-              className="min-h-[36px] px-2 text-xs font-medium text-[#0F766E] hover:underline flex items-center gap-1 cursor-pointer"
+              className="min-h-[44px] px-2 text-xs font-medium text-[#0F766E] hover:underline flex items-center gap-1 cursor-pointer"
             >
               <span>Ver todos</span>
               <ChevronRight className="w-3.5 h-3.5" />

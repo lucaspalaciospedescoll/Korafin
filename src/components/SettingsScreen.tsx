@@ -86,15 +86,36 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorBanner(null);
+
+    const cleanName = name.trim();
+    const cleanHogar = hogarNombre.trim();
+    const day = Number(paydayDay);
+    const goal = Number(incomeGoal);
+
+    if (cleanName.length < 2 || cleanName.length > 80) {
+      setErrorBanner("Ingresá un nombre válido (entre 2 y 80 caracteres).");
+      return;
+    }
+    if (cleanHogar.length < 2 || cleanHogar.length > 80) {
+      setErrorBanner("Ingresá un nombre para el hogar (entre 2 y 80 caracteres).");
+      return;
+    }
+    if (!Number.isInteger(day) || day < 1 || day > 28) {
+      setErrorBanner("El día de próximo sueldo debe ser un número entero entre 1 y 28.");
+      return;
+    }
+    if (!Number.isFinite(goal) || goal < 0 || goal > 999999999) {
+      setErrorBanner("El sueldo esperado debe ser un monto válido mayor o igual a cero.");
+      return;
+    }
+
     setIsBusy(true);
     try {
-      const day = Math.max(1, Math.min(28, Number(paydayDay) || 28));
-      const goal = Math.max(0, Number(incomeGoal) || 0);
       await onUpdateProfile({
-        nombre: name.trim() || profile.name,
-        hogarNombre: hogarNombre.trim() || profile.hogarNombre,
+        nombre: cleanName,
+        hogarNombre: cleanHogar,
         nextPaydayDay: day,
-        monthlyIncomeGoal: goal,
+        monthlyIncomeGoal: Math.round(goal * 100) / 100,
       });
       notifySaved("Perfil y configuración de sueldo actualizados.");
     } catch (err: unknown) {
@@ -110,12 +131,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     e.preventDefault();
     setErrorBanner(null);
     const clean = inviteEmail.trim().toLowerCase();
-    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+    if (!clean || clean.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
       setErrorBanner("Ingresá un correo válido para invitar a tu pareja.");
       return;
     }
     if (clean === profile.email.toLowerCase()) {
       setErrorBanner("No podés enviarte una invitación a tu propio correo.");
+      return;
+    }
+    if (outgoingInvitations.some((inv) => inv.emailInvitado.toLowerCase() === clean)) {
+      setErrorBanner("Ya existe una invitación pendiente para ese correo.");
       return;
     }
 
@@ -135,11 +160,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCategoryName.trim()) return;
     setErrorBanner(null);
+    const clean = newCategoryName.trim();
+    if (clean.length < 2 || clean.length > 50) {
+      setErrorBanner("El nombre de la categoría debe tener entre 2 y 50 caracteres.");
+      return;
+    }
+    if (
+      categories.some(
+        (c) =>
+          c.name.toLowerCase() === clean.toLowerCase() &&
+          (c.type === "ambos" || c.type === newCategoryType)
+      )
+    ) {
+      setErrorBanner("Ya existe una categoría con ese nombre.");
+      return;
+    }
+
     setIsBusy(true);
     try {
-      await onAddCategory(newCategoryName.trim(), newCategoryType);
+      await onAddCategory(clean, newCategoryType);
       setNewCategoryName("");
       notifySaved("Categoría agregada.");
     } catch (err: unknown) {
@@ -231,9 +271,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <input
                   id="cfg-name"
                   type="text"
+                  maxLength={80}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#0F766E]"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
                 />
               </div>
 
@@ -246,7 +287,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   type="email"
                   value={profile.email}
                   disabled
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-500"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-base sm:text-sm text-slate-500"
                 />
               </div>
 
@@ -257,13 +298,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <input
                   id="cfg-hogar"
                   type="text"
+                  maxLength={80}
                   value={hogarNombre}
                   onChange={(e) => setHogarNombre(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#0F766E]"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="cfg-payday" className="block text-xs font-medium text-slate-700 mb-1">
                     Día próximo sueldo
@@ -273,9 +315,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     type="number"
                     min="1"
                     max="28"
+                    step="1"
                     value={paydayDay}
                     onChange={(e) => setPaydayDay(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-base sm:text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
                 <div>
@@ -286,9 +329,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     id="cfg-income"
                     type="number"
                     min="0"
+                    step="any"
                     value={incomeGoal}
                     onChange={(e) => setIncomeGoal(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-base sm:text-sm font-mono-tabular focus:outline-none focus:border-[#0F766E]"
                   />
                 </div>
               </div>
@@ -335,19 +379,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <label htmlFor="cfg-invite-email" className="block text-xs font-medium text-slate-700">
                   Invitar a tu pareja por email
                 </label>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     id="cfg-invite-email"
                     type="email"
+                    maxLength={120}
                     value={inviteEmail}
                     onChange={(e) => setInviteEmail(e.target.value)}
                     placeholder="pareja@correo.com"
-                    className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#0F766E]"
+                    className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
                   />
                   <button
                     type="submit"
                     disabled={isBusy}
-                    className="min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    className="min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                   >
                     <MailPlus className="w-4 h-4" />
                     <span>Invitar</span>
@@ -365,14 +410,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 {outgoingInvitations.map((inv) => (
                   <div
                     key={inv.id}
-                    className="flex items-center justify-between text-xs text-slate-600"
+                    className="flex items-center justify-between gap-2 text-xs text-slate-600"
                   >
                     <span className="truncate">{inv.emailInvitado}</span>
                     {profile.role === "admin" && (
                       <button
                         type="button"
                         onClick={() => void onRevokeInvitation(inv.id)}
-                        className="text-red-600 hover:underline shrink-0 cursor-pointer"
+                        className="min-h-[44px] px-2 text-red-600 hover:underline shrink-0 cursor-pointer"
                       >
                         Revocar
                       </button>
@@ -431,43 +476,46 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <h3>Categorías</h3>
             </div>
 
-            <form onSubmit={handleCreateCategory} className="flex gap-2">
+            <form onSubmit={handleCreateCategory} className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
+                maxLength={50}
                 value={newCategoryName}
                 onChange={(e) => setNewCategoryName(e.target.value)}
                 placeholder="Nueva categoría..."
                 aria-label="Nombre de nueva categoría"
-                className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#0F766E]"
+                className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl border border-slate-200 text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
               />
-              <select
-                value={newCategoryType}
-                onChange={(e) =>
-                  setNewCategoryType(e.target.value as "gasto" | "ingreso")
-                }
-                aria-label="Tipo de categoría"
-                className="min-h-[44px] px-2.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#0F766E]"
-              >
-                <option value="gasto">Gasto</option>
-                <option value="ingreso">Ingreso</option>
-              </select>
-              <button
-                type="submit"
-                disabled={isBusy}
-                aria-label="Agregar categoría"
-                className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white flex items-center justify-center cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
+              <div className="flex gap-2">
+                <select
+                  value={newCategoryType}
+                  onChange={(e) =>
+                    setNewCategoryType(e.target.value as "gasto" | "ingreso")
+                  }
+                  aria-label="Tipo de categoría"
+                  className="flex-1 sm:flex-none min-h-[44px] px-2.5 rounded-xl border border-slate-200 bg-white text-base sm:text-sm focus:outline-none focus:border-[#0F766E]"
+                >
+                  <option value="gasto">Gasto</option>
+                  <option value="ingreso">Ingreso</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={isBusy}
+                  aria-label="Agregar categoría"
+                  className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
             </form>
 
             <ul className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
               {categories.map((cat) => (
                 <li
                   key={cat.id}
-                  className="py-2.5 flex items-center justify-between gap-2 text-sm"
+                  className="py-1.5 flex items-center justify-between gap-2 text-sm"
                 >
-                  <div>
+                  <div className="min-w-0">
                     <span className="font-medium text-slate-900">{cat.name}</span>
                     <span className="text-xs text-slate-400 ml-2 capitalize">
                       · {cat.type}
@@ -478,9 +526,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       onClick={() => void onDeleteCategory(cat.id)}
                       aria-label={`Eliminar categoría ${cat.name}`}
-                      className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                      className="min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer shrink-0"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   )}
                 </li>
@@ -506,7 +554,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 {learnedHabits.map((habit) => (
                   <li
                     key={habit.id}
-                    className="py-2.5 flex items-center justify-between gap-3 text-sm"
+                    className="py-1.5 flex items-center justify-between gap-3 text-sm"
                   >
                     <div className="min-w-0">
                       <p className="font-medium text-slate-900 truncate">
@@ -522,9 +570,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       onClick={() => void onDeleteHabit(habit.id)}
                       aria-label={`Olvidar hábito ${habit.keyword}`}
-                      className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                      className="min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer shrink-0"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </li>
                 ))}

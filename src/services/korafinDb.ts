@@ -69,8 +69,23 @@ export function translateSupabaseError(err: unknown, fallback: string): string {
   if (lower.includes("password should be at least")) {
     return "La contraseña debe tener al menos 6 caracteres.";
   }
+  if (lower.includes("rate limit") || lower.includes("too many requests")) {
+    return "Se alcanzó temporalmente el límite de intentos. Esperá unos minutos y volvé a probar.";
+  }
   if (lower.includes("máximo de 2 miembros") || lower.includes("límite de 2 integrantes")) {
     return "Cada hogar compartido admite un máximo de 2 integrantes en esta versión.";
+  }
+  if (lower.includes("invitación no existe") || lower.includes("ya no está pendiente")) {
+    return "La invitación no existe o ya no está pendiente.";
+  }
+  if (lower.includes("otro correo electrónico")) {
+    return "Esta invitación corresponde a otro correo electrónico.";
+  }
+  if (lower.includes("no pertenece a este hogar")) {
+    return "La categoría o tarjeta seleccionada no pertenece a este hogar.";
+  }
+  if (lower.includes("autor original del registro")) {
+    return "Solo quien creó este movimiento o el administrador puede modificarlo.";
   }
   if (code === "42501" || lower.includes("permission denied for table")) {
     return "Faltan permisos SQL sobre las tablas en Supabase. Ejecutá nuevamente supabase/schema.sql (incluye los GRANT al rol authenticated) y tocá Reintentar.";
@@ -78,7 +93,10 @@ export function translateSupabaseError(err: unknown, fallback: string): string {
   if (lower.includes("row-level security")) {
     return "No tenés permisos para modificar este registro en el hogar.";
   }
-  return raw || fallback;
+  if (lower.includes("faltan configurar vite_supabase")) {
+    return raw;
+  }
+  return fallback;
 }
 
 export async function fetchWorkspaceSnapshot(
@@ -389,6 +407,12 @@ export async function createTransactionInDb(params: {
   });
 
   if (txErr) {
+    if (compraCuotaId) {
+      await client
+        .from("compras_cuotas")
+        .update({ deleted_at: new Date().toISOString() })
+        .eq("id", compraCuotaId);
+    }
     throw new Error(translateSupabaseError(txErr, "No se pudo guardar el movimiento."));
   }
 
@@ -446,10 +470,13 @@ export async function softDeleteTransactionInDb(
   }
 
   if (compraCuotaId) {
-    await client
+    const { error: cuotaDelErr } = await client
       .from("compras_cuotas")
       .update({ deleted_at: nowIso })
       .eq("id", compraCuotaId);
+    if (cuotaDelErr) {
+      throw new Error(translateSupabaseError(cuotaDelErr, "No se pudo eliminar la compra en cuotas asociada."));
+    }
   }
 }
 
@@ -510,10 +537,23 @@ export async function softDeleteCategoryInDb(
 ): Promise<void> {
   const client = requireClient();
 
-  await client
+  const { error: movErr } = await client
     .from("movimientos")
     .update({ categoria_id: fallbackCategoryId })
     .eq("categoria_id", categoryId);
+
+  if (movErr) {
+    throw new Error(translateSupabaseError(movErr, "No se pudieron reasignar los movimientos de la categoría."));
+  }
+
+  const { error: habitErr } = await client
+    .from("habitos_consumo")
+    .update({ categoria_id: fallbackCategoryId })
+    .eq("categoria_id", categoryId);
+
+  if (habitErr) {
+    throw new Error(translateSupabaseError(habitErr, "No se pudieron reasignar los hábitos de la categoría."));
+  }
 
   const { error } = await client
     .from("categorias")

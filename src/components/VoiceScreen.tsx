@@ -8,6 +8,7 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
+import { getSupabaseClient } from "../lib/supabase";
 import type {
   Card,
   Category,
@@ -177,10 +178,29 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
     return data;
   };
 
+  const getAuthHeaders = async (): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
+    return headers;
+  };
+
   const interpretTranscript = async (textToParse: string) => {
     const cleanText = textToParse.trim();
     if (!cleanText) {
       setError("Ingresá o dictá un gasto o ingreso antes de interpretar.");
+      return;
+    }
+    if (cleanText.length > 500) {
+      setError("La frase es demasiado larga (máximo 500 caracteres).");
       return;
     }
 
@@ -192,9 +212,10 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
     const timer = window.setTimeout(() => controller.abort(), 24000);
 
     try {
+      const headers = await getAuthHeaders();
       const response = await fetch("/api/voice/parse", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         signal: controller.signal,
         body: JSON.stringify({
           transcript: cleanText,
@@ -218,7 +239,7 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
           ? err.message
           : "No pudimos interpretar automáticamente la frase.";
       setError(`${message} Podés completar o ajustar los campos manualmente abajo.`);
-      setDescription(cleanText);
+      setDescription(cleanText.slice(0, 160));
       setCategoryId(defaultExpenseCatId);
       setHasParsedDraft(true);
     } finally {
@@ -267,9 +288,10 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
             reader.readAsDataURL(blob);
           });
 
+          const headers = await getAuthHeaders();
           const res = await fetch("/api/voice/transcribe", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers,
             signal: controller.signal,
             body: JSON.stringify({ audioBase64: base64, mimeType }),
           });
@@ -375,18 +397,24 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
     setError(null);
 
     const parsedAmount = Number(amount);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setError("Ingresá un monto válido mayor a cero.");
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 999999999) {
+      setError("Ingresá un monto válido mayor a cero (hasta $999.999.999).");
       return;
     }
 
-    if (!description.trim()) {
-      setError("Ingresá una descripción para el movimiento.");
+    const cleanDesc = description.trim();
+    if (!cleanDesc || cleanDesc.length > 160) {
+      setError("Ingresá una descripción válida (entre 1 y 160 caracteres).");
       return;
     }
 
-    if (!categoryId) {
+    if (!categoryId || !filteredCategories.some((c) => c.id === categoryId)) {
       setError("Seleccioná una categoría válida.");
+      return;
+    }
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(new Date(`${date}T00:00:00`).getTime())) {
+      setError("Ingresá una fecha válida.");
       return;
     }
 
@@ -395,16 +423,17 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
         ? Math.max(1, Math.min(36, Number(installments) || 1))
         : 1;
 
-    const cleanKeyword = (merchant || description).trim().toLowerCase();
+    const cleanMerchant = merchant.trim().slice(0, 80);
+    const cleanKeyword = (cleanMerchant || cleanDesc).trim().toLowerCase();
 
     setIsSaving(true);
     try {
       await onSaveTransaction(
         {
           type: txType,
-          amount: Math.round(parsedAmount),
-          description: description.trim(),
-          merchant: merchant.trim() || description.trim(),
+          amount: Math.round(parsedAmount * 100) / 100,
+          description: cleanDesc,
+          merchant: cleanMerchant || cleanDesc.slice(0, 80),
           categoryId,
           cardId: txType === "gasto" && cardId ? cardId : null,
           installments: parsedInstallments,
@@ -510,10 +539,11 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
             <input
               id="voice-transcript"
               type="text"
+              maxLength={500}
               value={transcript}
               onChange={(e) => setTranscript(e.target.value)}
               placeholder="Acá aparece lo que dictaste, o podés escribirlo..."
-              className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
+              className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
               disabled={isParsing || isTranscribing || isSaving}
             />
             <button
@@ -545,7 +575,7 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
                     void interpretTranscript(phrase);
                   }}
                   disabled={isParsing || isTranscribing || isSaving}
-                  className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs text-slate-700 text-left transition-colors cursor-pointer"
+                  className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs text-slate-700 text-left transition-colors cursor-pointer"
                 >
                   &ldquo;{phrase}&rdquo;
                 </button>
@@ -640,7 +670,7 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   placeholder="Ej. 52000"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm font-mono-tabular text-slate-900 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-base sm:text-sm font-mono-tabular text-slate-900 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
                 />
               </div>
 
@@ -652,7 +682,7 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
                   id="draft-category"
                   value={categoryId}
                   onChange={(e) => setCategoryId(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm text-slate-900 bg-white focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-base sm:text-sm text-slate-900 bg-white focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
                 >
                   {filteredCategories.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -671,10 +701,11 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
                 <input
                   id="draft-desc"
                   type="text"
+                  maxLength={160}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Ej. Compra semanal Carrefour"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-base sm:text-sm text-slate-900 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
                 />
               </div>
 
@@ -685,10 +716,11 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
                 <input
                   id="draft-merchant"
                   type="text"
+                  maxLength={80}
                   value={merchant}
                   onChange={(e) => setMerchant(e.target.value)}
                   placeholder="Ej. Carrefour"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-base sm:text-sm text-slate-900 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
                 />
               </div>
             </div>
@@ -706,7 +738,7 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
                       setCardId(e.target.value);
                       if (!e.target.value) setInstallments("1");
                     }}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm text-slate-900 bg-white focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-base sm:text-sm text-slate-900 bg-white focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
                   >
                     <option value="">Contado / Débito / Transferencia</option>
                     {cards.map((card) => (
@@ -726,7 +758,7 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
                     value={installments}
                     onChange={(e) => setInstallments(e.target.value)}
                     disabled={!cardId}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm text-slate-900 bg-white disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-base sm:text-sm text-slate-900 bg-white disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
                   >
                     {[1, 2, 3, 6, 9, 12, 18, 24].map((q) => (
                       <option key={q} value={String(q)}>
@@ -747,7 +779,7 @@ export const VoiceScreen: React.FC<VoiceScreenProps> = ({
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full sm:w-56 min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm font-mono-tabular text-slate-900 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
+                className="w-full sm:w-56 min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-base sm:text-sm font-mono-tabular text-slate-900 focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15"
               />
             </div>
 

@@ -339,6 +339,85 @@ begin
 end;
 $$;
 
+-- Impedir reasignar creado_por en actualizaciones (evita bypass de RLS en borrado lógico)
+create or replace function public.proteger_creado_por()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.creado_por <> old.creado_por then
+    raise exception 'No se puede modificar el autor original del registro.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_proteger_creado_por_movimientos on public.movimientos;
+create trigger trg_proteger_creado_por_movimientos
+before update on public.movimientos
+for each row execute function public.proteger_creado_por();
+
+drop trigger if exists trg_proteger_creado_por_cuotas on public.compras_cuotas;
+create trigger trg_proteger_creado_por_cuotas
+before update on public.compras_cuotas
+for each row execute function public.proteger_creado_por();
+
+-- Validar que categoría, tarjeta y compra en cuotas pertenezcan al mismo hogar
+create or replace function public.validar_referencias_hogar()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if tg_table_name in ('movimientos', 'habitos_consumo') then
+    if not exists (
+      select 1 from public.categorias c
+      where c.id = new.categoria_id and c.hogar_id = new.hogar_id
+    ) then
+      raise exception 'La categoría seleccionada no pertenece a este hogar.';
+    end if;
+  end if;
+
+  if new.tarjeta_id is not null then
+    if not exists (
+      select 1 from public.tarjetas t
+      where t.id = new.tarjeta_id and t.hogar_id = new.hogar_id
+    ) then
+      raise exception 'La tarjeta seleccionada no pertenece a este hogar.';
+    end if;
+  end if;
+
+  if tg_table_name = 'movimientos' and new.compra_cuota_id is not null then
+    if not exists (
+      select 1 from public.compras_cuotas cc
+      where cc.id = new.compra_cuota_id and cc.hogar_id = new.hogar_id
+    ) then
+      raise exception 'La compra en cuotas no pertenece a este hogar.';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_validar_referencias_movimientos on public.movimientos;
+create trigger trg_validar_referencias_movimientos
+before insert or update on public.movimientos
+for each row execute function public.validar_referencias_hogar();
+
+drop trigger if exists trg_validar_referencias_cuotas on public.compras_cuotas;
+create trigger trg_validar_referencias_cuotas
+before insert or update on public.compras_cuotas
+for each row execute function public.validar_referencias_hogar();
+
+drop trigger if exists trg_validar_referencias_habitos on public.habitos_consumo;
+create trigger trg_validar_referencias_habitos
+before insert or update on public.habitos_consumo
+for each row execute function public.validar_referencias_hogar();
+
 -- Upsert seguro de hábitos de consumo aprendidos
 create or replace function public.registrar_habito_consumo(
   p_hogar_id uuid,
@@ -356,6 +435,20 @@ declare
 begin
   if not public.es_miembro_hogar(p_hogar_id) then
     raise exception 'No tenés permisos sobre este hogar.';
+  end if;
+
+  if not exists (
+    select 1 from public.categorias c
+    where c.id = p_categoria_id and c.hogar_id = p_hogar_id
+  ) then
+    raise exception 'La categoría seleccionada no pertenece a este hogar.';
+  end if;
+
+  if p_tarjeta_id is not null and not exists (
+    select 1 from public.tarjetas t
+    where t.id = p_tarjeta_id and t.hogar_id = p_hogar_id
+  ) then
+    raise exception 'La tarjeta seleccionada no pertenece a este hogar.';
   end if;
 
   if length(v_clean) < 3 then
